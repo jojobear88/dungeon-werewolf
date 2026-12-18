@@ -23,3 +23,6 @@ Sau khi có link https, điện thoại có thể "Thêm vào màn hình chính"
 
 Nhật ký mỗi ván được lưu tự động trong `data/logs/`.
 Ảnh lá bài được tạo lại bằng `tools_img.ps1`.
+
+## Đường dẫn trò chơi trực tuyến
+https://dungeon-werewolf.onrender.com/
