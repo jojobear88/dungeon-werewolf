@@ -7,6 +7,7 @@ const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
 const { Game } = require('./src/game');
+const { BotBrain, makeBot } = require('./src/bots');
 const { ROLES, EVENTS, generateDeck, deckPoints, BY_ID } = require('./src/roles');
 
 const PORT = process.env.PORT || 3000;
@@ -39,7 +40,9 @@ const DEFAULTS = {
   revealTime: 25, nightTime: 60, morningTime: 10, discussTime: 300, voteTime: 60, defenseTime: 60, verdictTime: 20, eventTime: 10,
 };
 const LIMITS = { revealTime: [5, 120], nightTime: [15, 300], morningTime: [3, 60], discussTime: [10, 1800], voteTime: [10, 300], defenseTime: [10, 300], verdictTime: [5, 120], eventTime: [3, 60], eventFrom: [1, 5] };
-const MIN_PLAYERS = 4, MAX_PLAYERS = 24;
+const MIN_PLAYERS = 4, MAX_PLAYERS = 24;   // MAX_PLAYERS caps humans only; bots are unlimited
+const MAX_BOTS_PER_ADD = 50;
+const humans = room => room.players.filter(p => !p.bot);
 
 const newCode = () => { let c; do { c = Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[crypto.randomInt(32)]).join(''); } while (rooms.has(c)); return c; };
 const newId = () => crypto.randomBytes(6).toString('hex');
@@ -55,14 +58,14 @@ function roomView(room, pid) {
   const v = {
     code: room.code, hostId: room.hostId, gmMode: room.gmMode, gmId: room.gmId, settings: room.settings, isGM,
     me: me ? { id: me.id, name: me.name, avatar: me.avatar, color: me.color } : null,
-    players: room.players.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, color: p.color, connected: p.connected })),
+    players: room.players.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, color: p.color, connected: p.connected, bot: !!p.bot })),
     lastLog: room.lastLogFile || null,
   };
   if (!room.game) v.chat = room.chat.slice(-100);
   if (room.game) v.game = room.game.view(pid, isGM);
   else {
     const n = room.players.length - (room.gmMode === 'human' && room.gmId ? 1 : 0);
-    v.lobby = { count: n, min: MIN_PLAYERS, max: MAX_PLAYERS, wolves: Math.max(1, Math.floor((n + 1) / 4)) };
+    v.lobby = { count: n, bots: room.players.filter(p => p.bot).length, min: MIN_PLAYERS, max: MAX_PLAYERS, wolves: Math.max(1, Math.floor((n + 1) / 4)) };
   }
   return v;
 }
@@ -91,16 +94,23 @@ function saveLog(room) {
 function startGame(room) {
   const seats = room.players.filter(p => !(room.gmMode === 'human' && p.id === room.gmId));
   if (seats.length < MIN_PLAYERS) return `Cần ít nhất ${MIN_PLAYERS} người chơi`;
-  if (seats.length > MAX_PLAYERS) return `Tối đa ${MAX_PLAYERS} người chơi`;
   const s = room.settings;
   const deck = generateDeck(seats.length, { preset: s.preset, excluded: s.excluded, events: s.events });
   room.logFile = null;
-  room.game = new Game(seats.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, color: p.color })), deck,
-    { ...s, gmMode: room.gmMode },
-    { changed: () => broadcast(room), save: () => saveLog(room) });
+  stopGame(room);
+  const botIds = seats.filter(p => p.bot).map(p => p.id);
+  const game = room.game = new Game(seats.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, color: p.color })), deck,
+    { ...s, gmMode: room.gmMode, botIds },
+    { changed: () => { broadcast(room); if (room.brain && room.game === game) room.brain.poke(); }, save: () => saveLog(room) });
+  room.brain = botIds.length ? new BotBrain(game, botIds) : null;
   room.game.L(0, 'setup', `Quản trò: ${room.gmMode === 'human' ? (room.players.find(p => p.id === room.gmId) || {}).name : 'Máy'}. Bộ bài ${deck.length} lá, tổng điểm ${deckPoints(deck) > 0 ? '+' : ''}${deckPoints(deck)}.`);
   room.game.start();
   return null;
+}
+
+function stopGame(room) {
+  if (room.game) room.game.stop();
+  if (room.brain) { room.brain.stop(); room.brain = null; }
 }
 
 // ------------------------------------------------------------------ sockets
@@ -144,7 +154,7 @@ io.on('connection', socket => {
     let p = d.pid && r.players.find(x => x.id === d.pid && x.token === d.token);
     if (!p) {
       if (r.game && r.game.phase !== 'ended') return fail(cb, 'Ván đang diễn ra, không thể vào thêm');
-      if (r.players.length >= MAX_PLAYERS + 1) return fail(cb, 'Phòng đã đầy');
+      if (humans(r).length >= MAX_PLAYERS + 1) return fail(cb, 'Phòng đã đầy');
       p = makePlayer(d);
       if (r.players.some(x => x.name.toLowerCase() === p.name.toLowerCase())) p.name = (p.name + ' ' + (r.players.length + 1)).slice(0, 20);
       r.players.push(p);
@@ -176,7 +186,20 @@ io.on('connection', socket => {
     if (d.showDeck != null) s.showDeck = !!d.showDeck;
     if (Array.isArray(d.excluded)) s.excluded = d.excluded.filter(id => BY_ID[id] && id !== 'adventurer' && id !== 'werewolf');
     if (d.gmMode) { room.gmMode = d.gmMode === 'human' ? 'human' : 'machine'; if (room.gmMode === 'human' && !room.gmId) room.gmId = room.hostId; }
-    if ('gmId' in d && room.gmMode === 'human' && room.players.some(p => p.id === d.gmId)) room.gmId = d.gmId;
+    if ('gmId' in d && room.gmMode === 'human' && room.players.some(p => p.id === d.gmId && !p.bot)) room.gmId = d.gmId;
+  }));
+
+  socket.on('addBots', guard(n => {
+    if (!isHost()) return 'Chỉ chủ phòng được thêm máy';
+    if (room.game && room.game.phase !== 'ended') return 'Ván đang diễn ra';
+    n = Math.max(1, Math.min(MAX_BOTS_PER_ADD, Math.round(+n) || 1));
+    for (let i = 0; i < n; i++) room.players.push(makeBot(room, newId));
+  }));
+
+  socket.on('clearBots', guard(() => {
+    if (!isHost()) return 'Chỉ chủ phòng được xoá máy';
+    if (room.game && room.game.phase !== 'ended') return 'Ván đang diễn ra';
+    room.players = room.players.filter(p => !p.bot);
   }));
 
   socket.on('kick', guard(pid => {
@@ -191,17 +214,16 @@ io.on('connection', socket => {
   socket.on('start', guard(() => {
     if (!isHost()) return 'Chỉ chủ phòng được bắt đầu';
     if (room.game && room.game.phase !== 'ended') return 'Ván đang diễn ra';
-    if (room.game) room.game.stop();
     return startGame(room);
   }));
 
   socket.on('lobby', guard(() => {
     if (!isHost()) return 'Chỉ chủ phòng';
     if (room.game && room.game.phase !== 'ended') return 'Ván đang diễn ra';
-    if (room.game) room.game.stop();
+    stopGame(room);
     room.game = null;
     room.players = room.players.filter(p => p.connected);
-    if (!room.players.some(p => p.id === room.hostId) && room.players.length) room.hostId = room.players[0].id;
+    if (!room.players.some(p => p.id === room.hostId) && humans(room).length) room.hostId = humans(room)[0].id;
   }));
 
   const G = fn => guard((...a) => { if (!room.game) return 'Chưa bắt đầu'; return fn(room.game, ...a); });
@@ -210,6 +232,7 @@ io.on('connection', socket => {
   socket.on('vote', G((g, t) => g.castVote(player.id, t || null)));
   socket.on('verdict', G((g, c) => g.castVerdict(player.id, c)));
   socket.on('ability', G((g, kind) => g.dayAbility(player.id, kind)));
+  socket.on('skipTalk', G((g, on) => g.voteSkip(player.id, on !== false)));
   socket.on('chat', guard(d => {
     const text = String((d && d.text) || '').trim().slice(0, 300);
     if (!text) return 'Tin nhắn trống';
@@ -243,8 +266,9 @@ io.on('connection', socket => {
 
 function removePlayer(room, p) {
   room.players = room.players.filter(x => x !== p);
-  if (!room.players.length) { if (room.game) room.game.stop(); rooms.delete(room.code); return; }
-  if (room.hostId === p.id) room.hostId = (room.players.find(x => x.connected) || room.players[0]).id;
+  const people = humans(room);
+  if (!people.length) { stopGame(room); rooms.delete(room.code); return; }
+  if (room.hostId === p.id) room.hostId = (people.find(x => x.connected) || people[0]).id;
   if (room.gmId === p.id) room.gmId = room.gmMode === 'human' ? room.hostId : null;
   broadcast(room);
 }
@@ -252,8 +276,8 @@ function removePlayer(room, p) {
 // drop rooms nobody touched for 8 hours
 setInterval(() => {
   const now = Date.now();
-  for (const [code, r] of rooms) if (now - r.lastActive > 8 * 3600e3 || (!r.players.some(p => p.connected) && now - r.lastActive > 3600e3)) {
-    if (r.game) r.game.stop();
+  for (const [code, r] of rooms) if (now - r.lastActive > 8 * 3600e3 || (!humans(r).some(p => p.connected) && now - r.lastActive > 3600e3)) {
+    stopGame(r);
     rooms.delete(code);
   }
 }, 10 * 60e3).unref();

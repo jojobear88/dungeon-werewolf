@@ -18,7 +18,7 @@ const S = {
   view: null, roles: {}, events: {}, offset: 0,
   profile: load('profile') || { name: '', avatar: Math.floor(Math.random() * AVATARS.length), color: Math.floor(Math.random() * COLORS.length) },
   sess: load('sess'),
-  tab: 'chat', panelOpen: false, sel: {}, mode: null, phaseKey: '', flipped: false, modal: null, seen: {}, unread: 0, lastChat: 0,
+  tab: 'chat', panelOpen: false, botCount: 1, sel: {}, mode: null, phaseKey: '', flipped: false, modal: null, seen: {}, unread: 0, lastChat: 0,
   joinCode: new URLSearchParams(location.search).get('room') || '',
   installEvt: null,
 };
@@ -179,13 +179,17 @@ function lobbyHTML() {
     <div class="card-box">
       <div class="row between"><h3 style="margin:0">Người chơi (${v.players.length})</h3><span class="pill">${L.count} người nhận vai · ~${L.wolves} Sói</span></div>
       <div class="plist" style="margin-top:10px">${v.players.map(p => `<div class="pitem">${av(p)}<div style="min-width:0"><div class="nm">${esc(p.name)}${p.id === v.me.id ? ' (bạn)' : ''}</div>
-        <div class="small muted">${p.id === v.hostId ? '👑 Chủ phòng ' : ''}${v.gmMode === 'human' && v.gmId === p.id ? '🎩 Quản trò' : ''}</div></div>
+        <div class="small muted">${p.bot ? '🤖 Máy' : ''}${p.id === v.hostId ? '👑 Chủ phòng ' : ''}${v.gmMode === 'human' && v.gmId === p.id ? '🎩 Quản trò' : ''}</div></div>
         ${host && p.id !== v.me.id ? `<button class="x" data-a="kick" data-v="${p.id}" title="Mời ra">✕</button>` : ''}</div>`).join('')}</div>
+      ${host ? `<div class="row bot-row"><span class="small muted">Thêm máy (không giới hạn, mỗi lần tối đa 50):</span>
+        <input id="botCount" type="number" min="1" max="50" value="${S.botCount}">
+        <button class="btn sm" data-a="addBots">🤖 Thêm máy</button>
+        ${L.bots ? `<button class="btn sm ghost" data-a="clearBots">Xoá ${L.bots} máy</button>` : ''}</div>` : ''}
     </div>
     <div class="card-box">
       <h3 style="margin-top:0">Cài đặt ván chơi ${host ? '' : '<span class="small muted">(chủ phòng chỉnh)</span>'}</h3>
       <div class="field"><label>Quản trò</label>${sw('gmMode', [['machine', '🤖 Máy làm quản trò'], ['human', '🎩 Người chơi làm quản trò']], v.gmMode)}</div>
-      ${v.gmMode === 'human' ? `<div class="field"><label>Người làm quản trò (không nhận vai)</label><select data-set="gmId" ${dis}>${v.players.map(p => `<option value="${p.id}" ${p.id === v.gmId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>` : ''}
+      ${v.gmMode === 'human' ? `<div class="field"><label>Người làm quản trò (không nhận vai)</label><select data-set="gmId" ${dis}>${v.players.filter(p => !p.bot).map(p => `<option value="${p.id}" ${p.id === v.gmId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>` : ''}
       <div class="field"><label>Bộ vai</label>${sw('preset', [['basic', 'Cơ bản (dễ chơi)'], ['full', 'Đầy đủ (tất cả lá)']], s.preset)}</div>
       <div class="row"><div class="field"><label>Thẻ sự kiện</label>${sw('events', [[true, 'Bật'], [false, 'Tắt']], s.events)}</div>
         ${s.events ? num('eventFrom', 'Rút sự kiện từ đêm', s.eventFrom, '') : ''}
@@ -245,8 +249,11 @@ function stageHTML(G, M) {
       return `<div class="stage"><div class="big">Bình minh ngày ${G.day}</div>${announceHTML(last)}${myNightNotes(G, M)}</div>${villageHTML(G)}`;
     }
     case 'discussion': {
+      const K = G.skip;
+      const skip = K && K.need ? `<div class="skip-box">${K.can ? `<button class="btn sm ${K.mine ? 'gold' : ''}" data-a="skipTalk">${K.mine ? '✓ Đã đồng ý bỏ phiếu ngay' : '⏩ Đồng ý bỏ phiếu ngay'}</button>` : ''}
+        <span class="small muted">${K.count}/${K.need} người chơi (không tính máy) đồng ý kết thúc thảo luận</span></div>` : '';
       return `<div class="stage"><div class="big">Thảo luận</div><p class="muted">Trao đổi, nghi ngờ, buộc tội. Sau đó cả làng sẽ bỏ phiếu.${G.event && ['immense_loss', 'monster_outbreak'].includes(G.event.id) ? ' <b>Hôm nay không bỏ phiếu.</b>' : ''}</p>
-        ${M && M.mutedToday ? '<p class="pill red">🤐 Bạn bị câm hôm nay</p>' : ''}${abilitiesHTML(M)}
+        ${M && M.mutedToday ? '<p class="pill red">🤐 Bạn bị câm hôm nay</p>' : ''}${abilitiesHTML(M)}${skip}
         ${S.view.isGM || (M && M.alive) ? '<button class="btn sm" data-a="tab" data-v="chat">💬 Mở trò chuyện</button>' : ''}</div>${villageHTML(G)}`;
     }
     case 'vote': case 'runoff': {
@@ -528,6 +535,9 @@ const ACT = {
   set(v, el) { const k = el.dataset.k; send('settings', { [k]: v === 'true' ? true : v === 'false' ? false : v }); },
   toggleRole(v) { const ex = new Set(S.view.settings.excluded); ex.has(v) ? ex.delete(v) : ex.add(v); send('settings', { excluded: [...ex] }); },
   start() { send('start'); },
+  addBots() { const n = Math.max(1, Math.min(50, parseInt(($('#botCount') || {}).value, 10) || 1)); S.botCount = n; send('addBots', n); },
+  clearBots() { if (confirm('Xoá tất cả máy khỏi phòng?')) send('clearBots'); },
+  skipTalk() { const K = g().skip; send('skipTalk', !(K && K.mine)); },
   toLobby() { send('lobby'); },
   flip() { S.flipped = !S.flipped; render(); },
   ready() { S.flipped = true; send('ready'); },
@@ -597,9 +607,11 @@ document.addEventListener('click', ev => {
 document.addEventListener('change', ev => {
   const el = ev.target;
   if (el.dataset && el.dataset.set) send('settings', { [el.dataset.set]: el.value });
+  if (el.id === 'botCount') S.botCount = Math.max(1, Math.min(50, parseInt(el.value, 10) || 1));
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.id === 'codeIn') ACT.join();
+  if (ev.key === 'Enter' && ev.target.id === 'botCount') ACT.addBots();
   if (ev.key === 'Escape' && S.modal) ACT.closeModal();
 });
 $('#chatForm').addEventListener('submit', async ev => {

@@ -41,6 +41,9 @@ class Game {
     this.used = {};          // "role:pid" -> true for once-per-game abilities
     this.paused = null;
     this.result = null;
+    this.phaseSeq = 0;       // bumps on every phase change (bots key their timers on it)
+    this.botIds = new Set(opts.botIds || []);
+    this.skip = new Set();   // humans who agreed to end the discussion early
     // deal
     const cards = shuffle(deck.slice());
     const imgUse = {};
@@ -49,7 +52,7 @@ class Game {
       const r = BY_ID[role];
       const n = imgUse[role] = (imgUse[role] || 0) + 1;
       return {
-        id: p.id, name: p.name, avatar: p.avatar, color: p.color, seat: i,
+        id: p.id, name: p.name, avatar: p.avatar, color: p.color, seat: i, bot: this.botIds.has(p.id),
         role, baseRole: role, img: r.imgs[(n - 1) % r.imgs.length],
         team: Game.teamOf(role), alive: true, kills: 0, notes: [], diedDay: null, deathPhase: null,
       };
@@ -114,6 +117,8 @@ class Game {
   setPhase(phase, secs, next) {
     clearTimeout(this._t);
     this.phase = phase;
+    this.phaseSeq++;
+    if (phase === 'discussion') this.skip = new Set();
     this.paused = null;
     this._next = next || null;
     this.endsAt = secs ? Date.now() + secs * this.speed : null;
@@ -125,7 +130,7 @@ class Game {
   extend(secs) { if (!this.endsAt || this.paused) return; clearTimeout(this._t); this.endsAt += secs * this.speed; this._t = setTimeout(() => this.advance(), this.endsAt - Date.now()); this.emit(); }
   pause() { if (this.paused || !this.endsAt) return; clearTimeout(this._t); this.paused = this.endsAt - Date.now(); this.emit(); }
   resume() { if (!this.paused) return; this.endsAt = Date.now() + this.paused; this._t = setTimeout(() => this.advance(), this.paused); this.paused = null; this.emit(); }
-  stop() { clearTimeout(this._t); this._next = null; }
+  stop() { clearTimeout(this._t); this._next = null; this.halted = true; }
 
   // ------------------------------------------------------------------ reveal
   setReady(pid) {
@@ -529,6 +534,25 @@ class Game {
   startDiscussion() {
     this.setPhase('discussion', this.opts.discussTime || 300, () => this.afterDiscussion());
   }
+  /** Humans whose agreement ends the discussion early: living humans, or every human once all of them are dead. */
+  skipVoters() {
+    const humans = this.players.filter(p => !p.bot);
+    const alive = humans.filter(p => p.alive);
+    return alive.length ? alive : humans;
+  }
+  voteSkip(pid, on) {
+    if (this.phase !== 'discussion') return 'Chỉ dùng trong lúc thảo luận';
+    const voters = this.skipVoters();
+    if (!voters.some(p => p.id === pid)) return 'Bạn không thể biểu quyết';
+    if (on === false) this.skip.delete(pid); else this.skip.add(pid);
+    if (voters.length && voters.every(p => this.skip.has(p.id))) {
+      this.pub('Tất cả người chơi đã đồng ý: kết thúc thảo luận, chuyển sang bỏ phiếu.');
+      this.advance();
+      return null;
+    }
+    this.emit();
+    return null;
+  }
   afterDiscussion() {
     const ev = this.event;
     if (ev === 'immense_loss') { this.pub('An Immense Loss: hôm nay không bỏ phiếu.'); return this.endDay(); }
@@ -770,7 +794,7 @@ class Game {
     const revealAll = isGM || this.phase === 'ended';
     const self = me && me.id === p.id;
     const wolfMate = me && this.isWolf(me) && me.alive && this.isWolf(p);
-    const o = { id: p.id, name: p.name, avatar: p.avatar, color: p.color, seat: p.seat, alive: p.alive, diedDay: p.diedDay };
+    const o = { id: p.id, name: p.name, avatar: p.avatar, color: p.color, seat: p.seat, alive: p.alive, diedDay: p.diedDay, bot: p.bot };
     if (revealAll || self || p.revealed) Object.assign(o, { role: p.role, img: p.img, team: p.team });
     else if (wolfMate) Object.assign(o, { wolf: true });
     else if (me && me.alive && me.role === 'zombie' && p.role === 'zombie') Object.assign(o, { zombie: true });
@@ -823,6 +847,10 @@ class Game {
     if (this.phase === 'verdict') {
       v.verdict = { mine: me ? this.verdict[me.id] : undefined, canVote: !!me && this.canVote(me) && me.id !== this.accused, count: Object.keys(this.verdict).length };
       if (isGM) v.verdict.detail = this.verdictCount();
+    }
+    if (this.phase === 'discussion') {
+      const voters = this.skipVoters();
+      v.skip = { count: voters.filter(p => this.skip.has(p.id)).length, need: voters.length, mine: !!me && this.skip.has(me.id), can: !!me && voters.includes(me) };
     }
     if (this.phase === 'execution' && this.lastResult) v.verdictResult = this.lastResult;
     if (this.phase === 'reveal') v.ready = [...this.ready];

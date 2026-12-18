@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "sim": "node test/sim.js 150",
+    "botsim": "node test/botsim.js 40",
     "bots": "node test/bots.js"
   },
   "engines": {

@@ -260,3 +260,6 @@ input:focus, select:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgb
   .village { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
   .seat { padding: 10px 4px 8px; }
 }
+.bot-row { margin-top: 10px; gap: 8px; align-items: center; }
+.bot-row input[type=number] { width: 72px; }
+.skip-box { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 10px 0; }
