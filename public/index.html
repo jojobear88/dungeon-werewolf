@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ma Sói – Đêm trăng</title>
+  <meta name="description" content="Chơi Ma Sói online cùng bạn bè: tạo phòng, chia vai tự động, ngày và đêm, sự kiện, nhật ký trận đấu.">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="night">
+  <div class="sky"><div class="stars"></div><div class="moon"></div><div class="fog"></div></div>
+  <div id="app">
+    <header id="top"></header>
+    <main id="main"></main>
+    <aside id="side">
+      <nav id="tabs"></nav>
+      <section id="panel"></section>
+      <form id="chatForm" class="chat-form hidden" autocomplete="off">
+        <select id="chatCh"></select>
+        <input id="chatInput" maxlength="300" placeholder="Nhắn gì đó…">
+        <button class="btn sm gold" type="submit">Gửi</button>
+      </form>
+    </aside>
+  </div>
+  <div id="modal"></div>
+  <div id="toast"></div>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

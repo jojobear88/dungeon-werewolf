@@ -1,0 +1,23 @@
+{
+  "name": "ma-soi-online",
+  "version": "1.0.0",
+  "description": "Ma Sói online: tạo phòng, chia vai tự động, ngày/đêm, sự kiện, log trận đấu. PWA cho web và điện thoại.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "sim": "node test/sim.js 150",
+    "bots": "node test/bots.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "express": "^4.22.3",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}
